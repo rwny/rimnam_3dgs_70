@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3DGS 1st-Person Walk — Prototype (1 min)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0e14; font-family: system-ui, -apple-system, sans-serif; color: #f1f5f9; user-select: none; }
+    #canvas-wrap { position: fixed; inset: 0; cursor: grab; }
+    #canvas-wrap:active { cursor: grabbing; }
+
+    /* Loading overlay */
+    #loader {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: radial-gradient(circle at 50% 40%, #151c2c, #090c12);
+      transition: opacity 0.4s ease;
+    }
+    #loader.hidden { opacity: 0; pointer-events: none; }
+    .loader-title { font-size: 1.25rem; font-weight: 600; margin-bottom: 12px; letter-spacing: 0.02em; }
+    .bar-bg { width: 280px; height: 6px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
+    .bar-fill { width: 0%; height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); transition: width 0.15s ease; }
+    .loader-sub { margin-top: 10px; font-size: 0.85rem; color: #94a3b8; }
+
+    /* Top HUD */
+    #hud-top {
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 20;
+      display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none;
+    }
+    .panel {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 12px;
+      padding: 10px 14px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    .title-row { font-weight: 600; font-size: 0.95rem; display: flex; align-items: center; gap: 8px; }
+    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: rgba(56,189,248,0.2); color: #7dd3fc; font-weight: 600; }
+    .stats { margin-top: 4px; font-size: 0.78rem; color: #94a3b8; display: flex; gap: 12px; }
+
+    /* Controls bar */
+    #hud-bottom {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 20;
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+      max-width: 95vw;
+    }
+    button.btn {
+      background: rgba(15, 23, 42, 0.8);
+      backdrop-filter: blur(10px);
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 10px;
+      padding: 8px 13px;
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button.btn:hover { background: rgba(30, 41, 59, 0.95); border-color: #38bdf8; }
+    button.btn.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+
+    /* Minimap */
+    #minimap-box {
+      position: fixed; bottom: 72px; right: 14px; z-index: 20;
+      padding: 8px; width: 176px;
+    }
+    #minimap { width: 160px; height: 160px; display: block; border-radius: 8px; background: rgba(2, 6, 23, 0.85); cursor: crosshair; }
+    .map-label { font-size: 0.7rem; color: #94a3b8; text-align: center; margin-top: 5px; }
+
+    /* Help hint */
+    #hint {
+      position: fixed; bottom: 72px; left: 14px; z-index: 20;
+      font-size: 0.76rem; color: #cbd5e1; line-height: 1.55; max-width: 240px;
+    }
+    kbd {
+      background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 4px; padding: 1px 5px; font-size: 0.72rem; font-family: monospace;
+    }
+
+    /* Touch pad for mobile */
+    #touch-pad {
+      position: fixed; bottom: 76px; left: 14px; z-index: 25;
+      display: none; grid-template-columns: repeat(3, 44px); gap: 6px;
+    }
+    #touch-pad button {
+      height: 44px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.25);
+      background: rgba(15,23,42,0.75); color: #fff; font-size: 1rem;
+    }
+    @media (pointer: coarse) {
+      #hint { display: none; }
+      #touch-pad { display: grid; }
+    }
+    body.ui-hidden #hud-top, body.ui-hidden #hud-bottom, body.ui-hidden #minimap-box, body.ui-hidden #hint { opacity: 0; pointer-events: none; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.174.0/build/three.module.js",
+        "@sparkjsdev/spark": "https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@0.1.10/dist/spark.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <div id="loader">
+    <div class="loader-title">3DGS 1st-Person Walk</div>
+    <div class="bar-bg"><div class="bar-fill" id="bar-fill"></div></div>
+    <div class="loader-sub" id="loader-sub">กำลังโหลดโมเดล 3DGS...</div>
+  </div>
+
+  <div id="hud-top">
+    <div class="panel">
+      <div class="title-row">1127 Walk Prototype <span class="badge">1 min · 3DGS</span></div>
+      <div class="stats">
+        <span id="stat-fps">FPS: --</span>
+        <span id="stat-progress">ระยะทาง: 0%</span>
+        <span id="stat-mode">โหมด: เดินอิสระ</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" id="hint">
+    <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> หรือลูกศร — เดิน</div>
+    <div><b>คลิกลากเมาส์</b> — หันมอง 360°</div>
+    <div><kbd>Space</kbd> — Auto-Walk ตามเส้นทาง</div>
+    <div><kbd>Shift</kbd> เดินเร็ว · <kbd>Q</kbd>/<kbd>E</kbd> สูง/ต่ำ · <kbd>H</kbd> ซ่อน UI</div>
+  </div>
+
+  <div id="touch-pad">
+    <div></div><button data-key="KeyW">▲</button><div></div>
+    <button data-key="KeyA">◀</button><button data-key="KeyS">▼</button><button data-key="KeyD">▶</button>
+  </div>
+
+  <div class="panel" id="minimap-box">
+    <canvas id="minimap" width="160" height="160"></canvas>
+    <div class="map-label">คลิกบนเส้นทางเพื่อวาร์ป</div>
+  </div>
+
+  <div id="hud-bottom">
+    <button class="btn active" id="btn-model">✨ รุ่น: run02_hd (4K)</button>
+    <button class="btn" id="btn-autowalk">▶ Auto-Walk (Space)</button>
+    <button class="btn active" id="btn-corridor">🛡 ล็อกให้อยู่บนทางเดิน</button>
+    <button class="btn" id="btn-reset">↺ กลับจุดเริ่มต้น</button>
+    <button class="btn" id="btn-hide">ซ่อน UI (H)</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { SplatMesh } from '@sparkjsdev/spark';
+
+    const container = document.getElementById('canvas-wrap');
+    const loaderEl = document.getElementById('loader');
+    const barFill = document.getElementById('bar-fill');
+    const loaderSub = document.getElementById('loader-sub');
+    const statFps = document.getElementById('stat-fps');
+    const statProg = document.getElementById('stat-progress');
+    const statMode = document.getElementById('stat-mode');
+    const btnModel = document.getElementById('btn-model');
+    const btnAutowalk = document.getElementById('btn-autowalk');
+    const btnCorridor = document.getElementById('btn-corridor');
+    const btnReset = document.getElementById('btn-reset');
+    const btnHide = document.getElementById('btn-hide');
+    const mapCanvas = document.getElementById('minimap');
+    const mapCtx = mapCanvas.getContext('2d');
+
+    // Scene & Renderer
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0e14);
+
+    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.01, 500);
+    const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    container.appendChild(renderer.domElement);
+
+    // State
+    let waypoints = [];
+    let pathCurve = null;
+    let totalPathLen = 1;
+    let baseEyeY = 0.08;
+    let yaw = 0;
+    let pitch = 0;
+    let autoWalk = false;
+    let corridorLock = true;
+    let autoT = 0;
+    const keys = {};
+
+    // Load walk_path.json
+    loaderSub.textContent = 'กำลังโหลดเส้นทางกล้อง (walk_path.json)...';
+    barFill.style.width = '15%';
+    const pathRes = await fetch('./data/walk_path.json');
+    waypoints = await pathRes.json();
+    const pts = waypoints.map(w => new THREE.Vector3(w.x, w.y, w.z));
+    pathCurve = new THREE.CatmullRomCurve3(pts);
+    totalPathLen = pathCurve.getLength();
+    baseEyeY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+
+    // Minimap bounds
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+    }
+    const pad = Math.max(maxX - minX, maxZ - minZ) * 0.15 + 0.1;
+    minX -= pad; maxX += pad; minZ -= pad; maxZ += pad;
+
+    function resetCamera() {
+      const p0 = pts[0];
+      const p1 = pts[Math.min(5, pts.length - 1)];
+      camera.position.copy(p0);
+      const dir = new THREE.Vector3().subVectors(p1, p0);
+      yaw = Math.atan2(-dir.x, -dir.z);
+      pitch = 0;
+      autoT = 0;
+      updateCameraRot();
+    }
+    resetCamera();
+
+    // Load 3DGS SplatMesh (supports live A/B switching between run01 and run02_hd)
+    let currentModel = 'hd';
+    let splatMesh = null;
+
+    function loadModel(which) {
+      currentModel = which;
+      const url = which === 'hd' ? './data/erp_1127_1m_hd.splat' : './data/erp_1127_1m.splat';
+      const label = which === 'hd' ? '✨ รุ่น: run02_hd (4K)' : '📦 รุ่น: run01 (div2)';
+      btnModel.textContent = label;
+      btnModel.classList.toggle('active', which === 'hd');
+      loaderEl.classList.remove('hidden');
+      loaderSub.textContent = `กำลังโหลด ${label}...`;
+      barFill.style.width = '50%';
+
+      if (splatMesh) {
+        scene.remove(splatMesh);
+        if (splatMesh.dispose) splatMesh.dispose();
+        splatMesh = null;
+      }
+
+      splatMesh = new SplatMesh({
+        url,
+        onLoad: () => {
+          barFill.style.width = '100%';
+          loaderSub.textContent = 'พร้อมเดินชมแล้ว!';
+          setTimeout(() => loaderEl.classList.add('hidden'), 250);
+        }
+      });
+      splatMesh.rotation.x = -Math.PI / 2;
+      scene.add(splatMesh);
+
+      splatMesh.initialized.then(() => {
+        barFill.style.width = '100%';
+        setTimeout(() => loaderEl.classList.add('hidden'), 250);
+      }).catch(err => {
+        loaderSub.textContent = 'โหลดไม่สำเร็จ: ' + err.message;
+        console.error(err);
+      });
+    }
+
+    loadModel('hd');
+    btnModel.onclick = () => loadModel(currentModel === 'hd' ? 'base' : 'hd');
+
+    function updateCameraRot() {
+      pitch = Math.max(-Math.PI * 0.46, Math.min(Math.PI * 0.46, pitch));
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = yaw;
+      camera.rotation.x = pitch;
+      camera.rotation.z = 0;
+    }
+
+    // Mouse / Touch Look
+    let dragging = false, lastX = 0, lastY = 0;
+    container.addEventListener('pointerdown', e => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => dragging = false);
+    window.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      yaw -= dx * 0.0032;
+      pitch -= dy * 0.0028;
+      updateCameraRot();
+    });
+
+    // Keyboard
+    window.addEventListener('keydown', e => {
+      keys[e.code] = true;
+      if (e.code === 'Space') { e.preventDefault(); toggleAutoWalk(); }
+      if (e.code === 'KeyH') document.body.classList.toggle('ui-hidden');
+    });
+    window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+    // Mobile touch pad buttons
+    document.querySelectorAll('#touch-pad button').forEach(b => {
+      const k = b.dataset.key;
+      b.addEventListener('pointerdown', e => { e.stopPropagation(); keys[k] = true; });
+      b.addEventListener('pointerup', () => keys[k] = false);
+      b.addEventListener('pointerleave', () => keys[k] = false);
+    });
+
+    function toggleAutoWalk() {
+      autoWalk = !autoWalk;
+      btnAutowalk.classList.toggle('active', autoWalk);
+      btnAutowalk.textContent = autoWalk ? '⏸ หยุด Auto-Walk (Space)' : '▶ Auto-Walk (Space)';
+      statMode.textContent = autoWalk ? 'โหมด: Auto-Walk' : 'โหมด: เดินอิสระ';
+      if (autoWalk) {
+        // Start from nearest point on path
+        let bestIdx = 0, bestD = Infinity;
+        for (let i = 0; i < pts.length; i++) {
+          const d = pts[i].distanceToSquared(camera.position);
+          if (d < bestD) { bestD = d; bestIdx = i; }
+        }
+        autoT = bestIdx / Math.max(1, pts.length - 1);
+      }
+    }
+    btnAutowalk.onclick = toggleAutoWalk;
+    btnCorridor.onclick = () => {
+      corridorLock = !corridorLock;
+      btnCorridor.classList.toggle('active', corridorLock);
+      btnCorridor.textContent = corridorLock ? '🛡 ล็อกให้อยู่บนทางเดิน' : '🕊 บินอิสระ (ไม่ล็อกทาง)';
+    };
+    btnReset.onclick = () => { if (autoWalk) toggleAutoWalk(); resetCamera(); };
+    btnHide.onclick = () => document.body.classList.toggle('ui-hidden');
+
+    // Minimap click to teleport
+    function worldToMap(x, z) {
+      const span = Math.max(maxX - minX, maxZ - minZ);
+      const cx = (minX + maxX) * 0.5, cz = (minZ + maxZ) * 0.5;
+      const mx = ((x - cx) / span + 0.5) * 144 + 8;
+      const my = ((z - cz) / span + 0.5) * 144 + 8;
+      return [mx, my];
+    }
+    mapCanvas.addEventListener('click', e => {
+      const rect = mapCanvas.getBoundingClientRect();
+      const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+      let bestIdx = 0, bestD = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const [mx, my] = worldToMap(pts[i].x, pts[i].z);
+        const d = (mx - cx) ** 2 + (my - cy) ** 2;
+        if (d < bestD) { bestD = d; bestIdx = i; }
+      }
+      camera.position.copy(pts[bestIdx]);
+      autoT = bestIdx / Math.max(1, pts.length - 1);
+      const next = pts[Math.min(pts.length - 1, bestIdx + 3)];
+      if (next !== pts[bestIdx]) {
+        const dir = new THREE.Vector3().subVectors(next, pts[bestIdx]);
+        yaw = Math.atan2(-dir.x, -dir.z);
+        pitch = 0;
+        updateCameraRot();
+      }
+    });
+
+    function drawMinimap(nearestIdx) {
+      mapCtx.clearRect(0, 0, 160, 160);
+      // Path line
+      mapCtx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+      mapCtx.lineWidth = 2.5;
+      mapCtx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const [mx, my] = worldToMap(pts[i].x, pts[i].z);
+        if (i === 0) mapCtx.moveTo(mx, my); else mapCtx.lineTo(mx, my);
+      }
+      mapCtx.stroke();
+
+      // Start/End dots
+      const [sx, sy] = worldToMap(pts[0].x, pts[0].z);
+      mapCtx.fillStyle = '#4ade80';
+      mapCtx.beginPath(); mapCtx.arc(sx, sy, 3.5, 0, Math.PI * 2); mapCtx.fill();
+
+      // Player position + view cone
+      const [px, py] = worldToMap(camera.position.x, camera.position.z);
+      const fwdX = -Math.sin(yaw), fwdZ = -Math.cos(yaw);
+      const ang = Math.atan2(fwdZ, fwdX);
+      mapCtx.fillStyle = 'rgba(250, 204, 21, 0.28)';
+      mapCtx.beginPath();
+      mapCtx.moveTo(px, py);
+      mapCtx.arc(px, py, 20, ang - 0.55, ang + 0.55);
+      mapCtx.closePath();
+      mapCtx.fill();
+
+      mapCtx.fillStyle = '#facc15';
+      mapCtx.beginPath(); mapCtx.arc(px, py, 4.5, 0, Math.PI * 2); mapCtx.fill();
+
+      const pct = Math.round((nearestIdx / Math.max(1, pts.length - 1)) * 100);
+      statProg.textContent = `ระยะทาง: ${pct}%`;
+    }
+
+    function clampToCorridor() {
+      let bestIdx = 0, bestD = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const dx = camera.position.x - pts[i].x;
+        const dz = camera.position.z - pts[i].z;
+        const d = dx * dx + dz * dz;
+        if (d < bestD) { bestD = d; bestIdx = i; }
+      }
+      if (corridorLock) {
+        const maxDist = 0.22; // ~1.2m around walk path in scene units
+        const nearest = pts[bestIdx];
+        const dx = camera.position.x - nearest.x;
+        const dz = camera.position.z - nearest.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > maxDist) {
+          camera.position.x = nearest.x + (dx / dist) * maxDist;
+          camera.position.z = nearest.z + (dz / dist) * maxDist;
+        }
+        // Keep eye height near natural camera height
+        camera.position.y = THREE.MathUtils.clamp(camera.position.y, nearest.y - 0.08, nearest.y + 0.12);
+      }
+      return bestIdx;
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Main loop
+    let lastTime = performance.now();
+    let fpsFrames = 0, fpsTimer = lastTime;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      // FPS counter
+      fpsFrames++;
+      if (now - fpsTimer >= 500) {
+        statFps.textContent = `FPS: ${Math.round(fpsFrames * 1000 / (now - fpsTimer))}`;
+        fpsFrames = 0; fpsTimer = now;
+      }
+
+      const speed = (keys['ShiftLeft'] || keys['ShiftRight'] ? 0.28 : 0.12) * dt;
+      const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+      const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+
+      let manualMove = false;
+      if (keys['KeyW'] || keys['ArrowUp'])    { camera.position.addScaledVector(forward, speed); manualMove = true; }
+      if (keys['KeyS'] || keys['ArrowDown'])  { camera.position.addScaledVector(forward, -speed); manualMove = true; }
+      if (keys['KeyA'] || keys['ArrowLeft'])  { camera.position.addScaledVector(right, -speed); manualMove = true; }
+      if (keys['KeyD'] || keys['ArrowRight']) { camera.position.addScaledVector(right, speed); manualMove = true; }
+      if (keys['KeyE']) camera.position.y += speed * 0.6;
+      if (keys['KeyQ']) camera.position.y -= speed * 0.6;
+
+      if (manualMove && autoWalk) toggleAutoWalk();
+
+      if (autoWalk && pathCurve) {
+        autoT += (0.045 * dt); // ~22 sec full walk
+        if (autoT >= 1) autoT = 0;
+        const pos = pathCurve.getPointAt(autoT);
+        camera.position.lerp(pos, 0.2);
+      }
+
+      const nearestIdx = clampToCorridor();
+      drawMinimap(nearestIdx);
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
